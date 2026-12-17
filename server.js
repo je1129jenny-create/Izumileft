@@ -17,7 +17,12 @@ CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_
 CREATE INDEX IF NOT EXISTS i_c ON comments(post_id);
 CREATE INDEX IF NOT EXISTS i_m ON messages(chat_id);
 `);
+// 채팅방 '나에게만 삭제' 기능용 칸 (이미 있으면 무시됨)
+for (const col of ['a_del', 'a_mark', 'r_del', 'r_mark']) {
+  try { db.exec(`ALTER TABLE chats ADD COLUMN ${col} INTEGER DEFAULT 0`); } catch (e) {}
+}
 
+// 사용자 식별용 비밀키: 처음 실행할 때 한 번 만들어 DB에 저장 (환경변수 SECRET으로 지정 가능)
 let SECRET = process.env.SECRET || (db.prepare("SELECT v FROM meta WHERE k='secret'").get() || {}).v;
 if (!SECRET) {
   SECRET = crypto.randomBytes(32).toString('hex');
@@ -26,6 +31,7 @@ if (!SECRET) {
 const hmac = (s) => crypto.createHmac('sha256', SECRET).update(s).digest('hex');
 const anonNum = (uid, postId) => String(1000 + (parseInt(hmac(uid + ':' + postId).slice(0, 8), 16) % 9000));
 
+// 이름 정리: 비어 있거나 "익명 1234" 꼴이면 이름 없음으로 처리(사칭 방지)
 function cleanName(n) {
   n = String(n || '').replace(/\s+/g, ' ').trim().slice(0, 20);
   return /^익명\s*\d*$/.test(n) ? '' : n;
@@ -35,7 +41,7 @@ const show = (name, anon) => name || '익명 ' + anon;
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
-app.use(express.json({ limit: '20mb' }));
+app.use(express.json({ limit: '20mb' })); // 글자 수 제한 없음(요청 크기만 20MB까지)
 
 app.use((req, res, next) => {
   res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'");
@@ -44,6 +50,7 @@ app.use((req, res, next) => {
   next();
 });
 
+// 로그인 없이 브라우저마다 익명 ID(쿠키) 발급. 서버에는 해시만 저장.
 app.use((req, res, next) => {
   const m = /(?:^|;\s*)uid=([0-9a-f]{64})/.exec(req.headers.cookie || '');
   let raw = m && m[1];
@@ -55,6 +62,7 @@ app.use((req, res, next) => {
   next();
 });
 
+// 간단한 도배 방지 (IP당 분당 쓰기 요청 60회). IP는 저장·기록하지 않음.
 const hits = new Map();
 setInterval(() => hits.clear(), 60000).unref();
 app.use('/api', (req, res, next) => {
@@ -69,6 +77,7 @@ const wrap = (fn) => (req, res) => { try { fn(req, res); } catch (e) { console.e
 const text = (v) => (typeof v === 'string' ? v.trim() : '');
 const myChat = (postId, me) => db.prepare('SELECT id,status FROM chats WHERE post_id=? AND req_uid=?').get(postId, me) || null;
 
+/* ---------- 게시판 ---------- */
 app.get('/api/posts', wrap((req, res) => {
   const rows = db.prepare(`SELECT p.id,p.uid,p.name,p.anon,p.title,substr(p.body,1,200) AS preview,p.created,
     (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS cc FROM posts p ORDER BY p.id DESC LIMIT 200`).all();
@@ -115,6 +124,7 @@ app.delete('/api/comments/:id', wrap((req, res) => {
   res.json({ ok: !!db.prepare('DELETE FROM comments WHERE id=? AND uid=?').run(req.params.id, req.me).changes });
 }));
 
+/* ---------- 채팅 요청 ---------- */
 app.post('/api/posts/:id/chat', wrap((req, res) => {
   const p = db.prepare('SELECT * FROM posts WHERE id=?').get(req.params.id);
   if (!p) return res.status(404).json({ error: '없는 글입니다.' });
@@ -126,12 +136,20 @@ app.post('/api/posts/:id/chat', wrap((req, res) => {
   res.json({ id: r.lastInsertRowid, status: 'pending' });
 }));
 
+const markOf = (c, me) => (c.author_uid === me ? c.a_mark : c.r_mark) || 0;
+
 app.get('/api/chats', wrap((req, res) => {
-  const rows = db.prepare('SELECT * FROM chats WHERE author_uid=? OR req_uid=? ORDER BY id DESC').all(req.me, req.me);
-  res.json(rows.map((c) => {
+  const rows = db.prepare('SELECT * FROM chats WHERE (author_uid=? AND a_del=0) OR (req_uid=? AND r_del=0)').all(req.me, req.me);
+  const list = rows.map((c) => {
     const incoming = c.author_uid === req.me;
-    return { id: c.id, postTitle: c.post_title, other: incoming ? c.req_name : c.author_name, incoming, status: c.status, created: c.created };
-  }));
+    const m = db.prepare('SELECT body,created FROM messages WHERE chat_id=? AND id>? ORDER BY id DESC LIMIT 1').get(c.id, markOf(c, req.me));
+    return {
+      id: c.id, postId: c.post_id, postTitle: c.post_title, other: incoming ? c.req_name : c.author_name,
+      incoming, status: c.status, created: c.created, last: m ? m.body.slice(0, 60) : '', active: m ? m.created : c.created
+    };
+  });
+  list.sort((x, y) => y.active - x.active);
+  res.json(list);
 }));
 
 function member(req, res) {
@@ -150,13 +168,13 @@ app.post('/api/chats/:id/respond', wrap((req, res) => {
 app.get('/api/chats/:id', wrap((req, res) => {
   const c = member(req, res); if (!c) return;
   const incoming = c.author_uid === req.me;
-  res.json({ id: c.id, postTitle: c.post_title, other: incoming ? c.req_name : c.author_name, status: c.status });
+  res.json({ id: c.id, postId: c.post_id, postTitle: c.post_title, other: incoming ? c.req_name : c.author_name, status: c.status });
 }));
 
 app.get('/api/chats/:id/messages', wrap((req, res) => {
   const c = member(req, res); if (!c) return;
   if (c.status !== 'accepted') return res.status(403).json({ error: '수락된 채팅이 아닙니다.' });
-  const rows = db.prepare('SELECT id,uid,body,created FROM messages WHERE chat_id=? AND id>? ORDER BY id').all(c.id, Number(req.query.after) || 0);
+  const rows = db.prepare('SELECT id,uid,body,created FROM messages WHERE chat_id=? AND id>? ORDER BY id').all(c.id, Math.max(Number(req.query.after) || 0, markOf(c, req.me)));
   res.json(rows.map((m) => ({ id: m.id, body: m.body, mine: m.uid === req.me, created: m.created })));
 }));
 
@@ -165,7 +183,24 @@ app.post('/api/chats/:id/messages', wrap((req, res) => {
   const body = text(req.body.body);
   if (c.status !== 'accepted' || !body) return res.status(400).json({ error: '보낼 수 없습니다.' });
   db.prepare('INSERT INTO messages (chat_id,uid,body,created) VALUES (?,?,?,?)').run(c.id, req.me, body, Date.now());
+  db.prepare('UPDATE chats SET a_del=0, r_del=0 WHERE id=?').run(c.id); // 지웠던 사람에게도 새 메시지가 오면 방이 다시 뜸
   res.json({ ok: true });
+}));
+
+// 채팅방 삭제: 나에게만 지워짐. 지금까지의 메시지는 내 쪽에서 숨겨지고, 상대가 새 메시지를 보내면 방이 다시 뜸(새 메시지만 보임)
+app.delete('/api/chats/:id', wrap((req, res) => {
+  const c = member(req, res); if (!c) return;
+  const mx = db.prepare('SELECT MAX(id) AS m FROM messages WHERE chat_id=?').get(c.id).m || 0;
+  if (c.author_uid === req.me) db.prepare('UPDATE chats SET a_del=1, a_mark=? WHERE id=?').run(mx, c.id);
+  else db.prepare('UPDATE chats SET r_del=1, r_mark=? WHERE id=?').run(mx, c.id);
+  res.json({ ok: true });
+}));
+
+/* ---------- 내 글에 달린 댓글 ---------- */
+app.get('/api/my-comments', wrap((req, res) => {
+  const rows = db.prepare(`SELECT c.id,c.post_id,c.name,c.anon,c.body,c.created,p.title FROM comments c
+    JOIN posts p ON p.id=c.post_id WHERE p.uid=? AND c.uid<>? ORDER BY c.id DESC LIMIT 300`).all(req.me, req.me);
+  res.json(rows.map((c) => ({ id: c.id, postId: c.post_id, postTitle: c.title, author: show(c.name, c.anon), body: c.body, created: c.created })));
 }));
 
 app.use(express.static(path.join(__dirname, 'public')));
