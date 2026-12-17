@@ -204,4 +204,4 @@ app.get('/api/my-comments', wrap((req, res) => {
 }));
 
 app.use(express.static(path.join(__dirname, 'public')));
-app.listen(PORT, () => console.log('이즈왼충이 서식지 실행 중: http://localhost:' + PORT));
+app.listen(PORT, () => console.log('앙스타 트개팅 실행 중: http://localhost:' + PORT));
