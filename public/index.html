@@ -1,1 +1,216 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>이즈왼충이 서식지</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#f6f5f2;--card:#fff;--text:#1d1d1b;--mute:#6b6a66;--line:#e3e1db;--accent:#3d5afe;--accent-t:#fff;--danger:#c62828;--mine:#dfe5ff}
+@media (prefers-color-scheme:dark){:root{--bg:#17171a;--card:#212125;--text:#ececea;--mute:#9a9994;--line:#34343a;--accent:#8c9eff;--accent-t:#111;--danger:#ef9a9a;--mine:#2c3358;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 -apple-system,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif}
+main{max-width:680px;margin:0 auto;padding:16px}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+h1{font-size:22px;margin:0;cursor:pointer}
+nav{display:flex;gap:6px;margin-bottom:10px}
+nav button{flex:1}
+nav button.on{background:var(--accent);color:var(--accent-t);border-color:var(--accent)}
+.badge{display:inline-block;min-width:20px;padding:0 6px;margin-left:6px;border-radius:10px;background:var(--danger);color:#fff;font-size:12px;line-height:20px}
+.namebox{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.namebox input{margin:0;flex:1}
+.note{font-size:13px;color:var(--mute);margin:0 0 14px}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--text);padding:8px 14px;border-radius:10px;cursor:pointer}
+button.pri{background:var(--accent);color:var(--accent-t);border-color:var(--accent)}
+button:disabled{opacity:.5;cursor:default}
+button.link{border:0;background:none;padding:4px 0;color:var(--mute);font-size:14px}
+button.del{color:var(--danger);border:0;background:none;padding:0 4px;font-size:13px}
+button.chat{margin-top:10px;font-size:14px;padding:6px 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px}
+.item{cursor:pointer}
+.item h3{margin:0 0 4px;font-size:17px}
+.prev{color:var(--mute);font-size:14px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
+.meta{font-size:13px;color:var(--mute);margin-top:6px}
+input,textarea{width:100%;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px}
+textarea{min-height:180px;resize:vertical}
+.cm textarea{min-height:80px}
+.body{white-space:pre-wrap;word-break:break-word}
+.c{border-top:1px solid var(--line);padding:10px 0}
+.c:first-child{border-top:0}
+.c p{margin:2px 0;white-space:pre-wrap;word-break:break-word}
+.empty{text-align:center;color:var(--mute);padding:28px 0}
+.err{color:var(--danger);font-size:14px;margin:0 0 8px}
+.row{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+h4{margin:16px 0 8px;font-size:15px}
+.msgs{display:flex;flex-direction:column;gap:6px;max-height:55vh;overflow-y:auto;padding:4px 0}
+.m{max-width:80%;padding:8px 12px;border-radius:14px;background:var(--bg);border:1px solid var(--line);white-space:pre-wrap;word-break:break-word;align-self:flex-start}
+.m.me{align-self:flex-end;background:var(--mine);border-color:transparent}
+.m small{display:block;color:var(--mute);font-size:11px}
+.chatbox{display:flex;gap:8px;align-items:flex-end;margin-top:10px}
+.chatbox textarea{min-height:44px;margin:0;flex:1}
+</style>
+</head>
+<body>
+<main>
+  <header><h1 id="home">이즈왼충이 서식지</h1><button class="pri" id="newBtn">글쓰기</button></header>
+  <nav><button id="tBoard">게시판</button><button id="tChat">채팅 요청<span class="badge" id="bd" hidden></span></button></nav>
+  <div class="namebox"><input id="myname" maxlength="20" placeholder="표시할 이름 (비우면 익명 1234처럼 번호로 표시)"></div>
+  <p class="note">위 이름 칸에 쓴 이름이 글·댓글·채팅 신청에 표시됩니다. 비워 두면 랜덤 4자리 번호의 익명이 됩니다.</p>
+  <div id="app"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const app=$('app'),newBtn=$('newBtn'),bd=$('bd'),nameIn=$('myname');
+let view={n:'list'},timer=null,lastMsg=0,pending=0;
 
+nameIn.value=localStorage.getItem('name')||'';
+nameIn.oninput=()=>localStorage.setItem('name',nameIn.value);
+const myName=()=>nameIn.value.trim();
+
+function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
+function ago(ts){const s=Math.floor((Date.now()-ts)/1000);if(s<60)return'방금 전';if(s<3600)return Math.floor(s/60)+'분 전';if(s<86400)return Math.floor(s/3600)+'시간 전';if(s<2592000)return Math.floor(s/86400)+'일 전';return new Date(ts).toLocaleDateString('ko-KR')}
+async function api(method,url,body){
+  const r=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(d.error||'오류가 발생했습니다.');
+  return d;
+}
+function stop(){if(timer){clearInterval(timer);timer=null}}
+function tab(t){$('tBoard').classList.toggle('on',t==='board');$('tChat').classList.toggle('on',t==='chat');newBtn.hidden=t!=='board'||view.n!=='list'}
+function empty(t){return el('div','empty',t)}
+
+function chatBtn(p,after){
+  if(p.mine)return null;
+  const b=el('button','chat','채팅 신청');
+  if(p.chat){
+    if(p.chat.status==='accepted'){b.textContent='채팅 열기';b.onclick=e=>{e.stopPropagation();openChat(p.chat.id)}}
+    else{b.disabled=true;b.textContent=p.chat.status==='declined'?'거절됨':'신청 완료 (수락 대기 중)'}
+    return b;
+  }
+  b.onclick=async e=>{e.stopPropagation();b.disabled=true;try{await api('POST','/api/posts/'+p.id+'/chat',{name:myName()});after()}catch(err){b.disabled=false;alert(err.message)}};
+  return b;
+}
+
+async function showList(){
+  stop();view={n:'list'};tab('board');app.replaceChildren(empty('불러오는 중…'));
+  try{
+    const ps=await api('GET','/api/posts');
+    if(view.n!=='list')return;
+    app.replaceChildren();
+    if(!ps.length)app.append(empty('아직 글이 없습니다. 첫 글을 남겨 보세요.'));
+    ps.forEach(p=>{
+      const it=el('div','card item');
+      it.append(el('h3',null,p.title),el('div','prev',p.preview),el('div','meta',p.author+' · '+ago(p.created)+' · 댓글 '+p.comments));
+      const b=chatBtn(p,showList);if(b)it.append(b);
+      it.onclick=()=>showPost(p.id);app.append(it);
+    });
+  }catch(e){app.replaceChildren(empty(e.message))}
+}
+function showWrite(){
+  stop();view={n:'write'};tab('board');app.replaceChildren();
+  const box=el('div','card'),t=el('input'),b=el('textarea'),err=el('p','err'),row=el('div','row');
+  t.placeholder='제목';b.placeholder='내용 (글자 수 제한 없음)';
+  const cancel=el('button',null,'취소'),ok=el('button','pri','올리기');
+  cancel.onclick=showList;
+  ok.onclick=async()=>{
+    ok.disabled=true;err.textContent='';
+    try{await api('POST','/api/posts',{title:t.value,body:b.value,name:myName()});showList()}
+    catch(e){ok.disabled=false;err.textContent=e.message}
+  };
+  row.append(cancel,ok);box.append(t,b,err,row);app.append(box);t.focus();
+}
+async function showPost(id){
+  stop();view={n:'post',id};tab('board');app.replaceChildren(empty('불러오는 중…'));
+  let p;try{p=await api('GET','/api/posts/'+id)}catch(e){app.replaceChildren(empty(e.message));return}
+  app.replaceChildren();
+  const back=el('button','link','← 목록');back.onclick=showList;
+  const head=el('div','card');
+  head.append(el('h2',null,p.title),el('div','meta',p.author+' · '+ago(p.created)),el('div','body',p.body));
+  const cb=chatBtn(p,()=>showPost(id));if(cb)head.append(cb);
+  if(p.mine){const d=el('button','del','글 삭제');d.style.marginLeft='8px';d.onclick=async()=>{if(!d.dataset.s){d.dataset.s=1;d.textContent='정말 삭제? 다시 누르세요';return}await api('DELETE','/api/posts/'+id);showList()};head.append(d)}
+  const cm=el('div','card');
+  cm.append(el('strong',null,'댓글 '+p.comments.length));
+  if(!p.comments.length)cm.append(empty('첫 댓글을 남겨 보세요.'));
+  p.comments.forEach(c=>{
+    const r=el('div','c');
+    r.append(el('div','meta',c.author+(c.isAuthor?' (글쓴이)':'')+' · '+ago(c.created)),el('p',null,c.body));
+    if(c.mine){const d=el('button','del','삭제');d.onclick=async()=>{await api('DELETE','/api/comments/'+c.id);showPost(id)};r.append(d)}
+    cm.append(r);
+  });
+  const form=el('div','card cm'),ta=el('textarea'),err=el('p','err'),ok=el('button','pri','댓글 달기'),row=el('div','row');
+  ta.placeholder='댓글 쓰기';row.append(ok);form.append(ta,err,row);
+  ok.onclick=async()=>{
+    if(!ta.value.trim())return;ok.disabled=true;err.textContent='';
+    try{await api('POST','/api/posts/'+id+'/comments',{body:ta.value,name:myName()});showPost(id)}
+    catch(e){ok.disabled=false;err.textContent=e.message}
+  };
+  app.append(back,head,cm,form);
+}
+
+function chatRow(c,reload){
+  const it=el('div','card');
+  it.append(el('strong',null,c.other),el('div','prev','글: '+c.postTitle));
+  const st={pending:c.incoming?'수락을 기다리는 신청':'수락 대기 중',accepted:'채팅 가능',declined:'거절됨'}[c.status];
+  it.append(el('div','meta',st+' · '+ago(c.created)));
+  const row=el('div','row');
+  if(c.status==='pending'&&c.incoming){
+    const ok=el('button','pri','수락'),no=el('button',null,'거절');
+    ok.onclick=async()=>{await api('POST','/api/chats/'+c.id+'/respond',{accept:true});reload()};
+    no.onclick=async()=>{await api('POST','/api/chats/'+c.id+'/respond',{accept:false});reload()};
+    row.append(no,ok);it.append(row);
+  }else if(c.status==='accepted'){
+    const o=el('button','pri','채팅 열기');o.onclick=()=>openChat(c.id);row.append(o);it.append(row);
+  }
+  return it;
+}
+async function showChats(){
+  stop();view={n:'chats'};tab('chat');app.replaceChildren(empty('불러오는 중…'));
+  try{
+    const cs=await api('GET','/api/chats');
+    if(view.n!=='chats')return;
+    app.replaceChildren();
+    const inc=cs.filter(c=>c.incoming),out=cs.filter(c=>!c.incoming);
+    app.append(el('h4',null,'받은 요청'));
+    if(!inc.length)app.append(empty('받은 요청이 없습니다.'));
+    inc.forEach(c=>app.append(chatRow(c,showChats)));
+    app.append(el('h4',null,'보낸 요청'));
+    if(!out.length)app.append(empty('게시글 아래 “채팅 신청” 버튼으로 요청을 보낼 수 있습니다.'));
+    out.forEach(c=>app.append(chatRow(c,showChats)));
+  }catch(e){app.replaceChildren(empty(e.message))}
+}
+async function openChat(id){
+  stop();view={n:'chat',id};tab('chat');lastMsg=0;app.replaceChildren();
+  let c;try{c=await api('GET','/api/chats/'+id)}catch(e){app.replaceChildren(empty(e.message));return}
+  const back=el('button','link','← 채팅 요청');back.onclick=showChats;
+  const box=el('div','card');
+  if(c.status!=='accepted'){box.append(empty(c.status==='declined'?'거절된 요청입니다.':'아직 수락되지 않았습니다.'));app.append(back,box);return}
+  const msgs=el('div','msgs'),err=el('p','err'),row=el('div','chatbox'),ta=el('textarea'),send=el('button','pri','보내기');
+  ta.placeholder='메시지 입력';ta.rows=1;row.append(ta,send);
+  box.append(el('strong',null,c.other+'님과의 채팅'),el('div','meta','글: '+c.postTitle+' · 이 대화는 두 사람에게만 전달됩니다.'),msgs,err,row);
+  app.append(back,box);
+  async function poll(){
+    try{
+      const ms=await api('GET','/api/chats/'+id+'/messages?after='+lastMsg);
+      if(view.n!=='chat'||view.id!==id)return;
+      if(!lastMsg&&!ms.length)msgs.append(empty('첫 메시지를 보내 보세요.'));
+      if(ms.length){if(!lastMsg)msgs.replaceChildren();
+        ms.forEach(m=>{const b=el('div','m'+(m.mine?' me':''),m.body);b.append(el('small',null,ago(m.created)));msgs.append(b);lastMsg=m.id});
+        msgs.scrollTop=msgs.scrollHeight}
+    }catch(e){}
+  }
+  send.onclick=async()=>{
+    if(!ta.value.trim())return;send.disabled=true;err.textContent='';
+    try{await api('POST','/api/chats/'+id+'/messages',{body:ta.value});ta.value='';await poll()}
+    catch(e){err.textContent=e.message}
+    send.disabled=false;
+  };
+  await poll();timer=setInterval(poll,2500);
+}
+
+async function badge(){
+  try{const cs=await api('GET','/api/chats');pending=cs.filter(c=>c.incoming&&c.status==='pending').length;bd.hidden=!pending;bd.textContent=pending}catch(e){}
+}
+newBtn.onclick=showWrite;$('home').onclick=showList;$('tBoard').onclick=showList;$('tChat').onclick=showChats;
+showList();badge();setInterval(badge,8000);
+</script>
+</body>
+</html>
