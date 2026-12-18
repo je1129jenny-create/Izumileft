@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <title>앙스타 트개팅</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta property="og:title" content="앙스타 트개팅">
+<meta property="og:description" content="익명으로 글 쓰고 채팅하는 곳">
+<meta property="og:type" content="website">
 <style>
 :root{--bg:#f6f5f2;--card:#fff;--text:#1d1d1b;--mute:#6b6a66;--line:#e3e1db;--accent:#3d5afe;--accent-t:#fff;--danger:#c62828;--mine:#dfe5ff}
 @media (prefers-color-scheme:dark){:root{--bg:#17171a;--card:#212125;--text:#ececea;--mute:#9a9994;--line:#34343a;--accent:#8c9eff;--accent-t:#111;--danger:#ef9a9a;--mine:#2c3358;color-scheme:dark}}
@@ -57,11 +60,12 @@ h4{margin:16px 0 8px;font-size:15px}
   <div class="namebox"><input id="myname" maxlength="20" placeholder="표시할 이름 (비우면 익명 1234처럼 번호로 표시)"></div>
   <p class="note">위 이름 칸에 쓴 이름이 글·댓글·채팅 신청에 표시됩니다. 비워 두면 랜덤 4자리 번호의 익명이 됩니다.</p>
   <div id="app"></div>
+  <p class="note" style="text-align:center;margin-top:24px"><a id="adm" style="cursor:pointer;text-decoration:underline">운영자</a></p>
 </main>
 <script>
 const $=id=>document.getElementById(id);
 const app=$('app'),newBtn=$('newBtn'),bd=$('bd'),nameIn=$('myname');
-let view={n:'list'},timer=null,lastMsg=0,pending=0;
+let view={n:'list'},timer=null,lastMsg=0,pending=0,isAdmin=false;
 
 nameIn.value=localStorage.getItem('name')||'';
 nameIn.oninput=()=>localStorage.setItem('name',nameIn.value);
@@ -129,14 +133,14 @@ async function showPost(id){
   const head=el('div','card');
   head.append(el('h2',null,p.title),el('div','meta',p.author+' · '+ago(p.created)),el('div','body',p.body));
   const cb=chatBtn(p,()=>showPost(id));if(cb)head.append(cb);
-  if(p.mine){const d=el('button','del','글 삭제');d.style.marginLeft='8px';d.onclick=async()=>{if(!d.dataset.s){d.dataset.s=1;d.textContent='정말 삭제? 다시 누르세요';return}await api('DELETE','/api/posts/'+id);showList()};head.append(d)}
+  if(p.mine||isAdmin){const d=el('button','del','글 삭제');d.style.marginLeft='8px';d.onclick=async()=>{if(!d.dataset.s){d.dataset.s=1;d.textContent='정말 삭제? 다시 누르세요';return}await api('DELETE','/api/posts/'+id);showList()};head.append(d)}
   const cm=el('div','card');
   cm.append(el('strong',null,'댓글 '+p.comments.length));
   if(!p.comments.length)cm.append(empty('첫 댓글을 남겨 보세요.'));
   p.comments.forEach(c=>{
     const r=el('div','c');
     r.append(el('div','meta',c.author+(c.isAuthor?' (글쓴이)':'')+' · '+ago(c.created)),el('p',null,c.body));
-    if(c.mine){const d=el('button','del','삭제');d.onclick=async()=>{await api('DELETE','/api/comments/'+c.id);showPost(id)};r.append(d)}
+    if(c.mine||isAdmin){const d=el('button','del','삭제');d.onclick=async()=>{await api('DELETE','/api/comments/'+c.id);showPost(id)};r.append(d)}
     cm.append(r);
   });
   const form=el('div','card cm'),ta=el('textarea'),err=el('p','err'),ok=el('button','pri','댓글 달기'),row=el('div','row');
@@ -245,8 +249,16 @@ async function showComments(){
 async function badge(){
   try{const cs=await api('GET','/api/chats');pending=cs.filter(c=>c.incoming&&c.status==='pending').length;bd.hidden=!pending;bd.textContent=pending}catch(e){}
 }
+async function loadMe(){try{const r=await api('GET','/api/me');isAdmin=!!r.admin;$('adm').textContent=isAdmin?'운영자 모드 켜짐 · 로그아웃':'운영자'}catch(e){}}
+$('adm').onclick=async()=>{
+  try{
+    if(isAdmin)await api('POST','/api/admin/logout');
+    else{const k=prompt('운영자 키를 입력하세요');if(!k)return;await api('POST','/api/admin/login',{key:k})}
+    await loadMe();showList();
+  }catch(e){alert(e.message)}
+};
 newBtn.onclick=showWrite;$('home').onclick=showList;$('tBoard').onclick=showList;$('tChat').onclick=showChats;$('tCm').onclick=showComments;
-showList();badge();setInterval(badge,8000);
+showList();badge();loadMe();setInterval(badge,8000);
 </script>
 </body>
 </html>
